@@ -2,12 +2,18 @@
 # Runs Terraform for the Boardly Kubernetes server. Run it on the Ansible server:
 #
 #   ./run.sh apply <release>   create the server, or put it back the way the .tf files describe
-#   ./run.sh plan              show what apply would change
+#   ./run.sh plan              show what apply would change, without changing anything
 #   ./run.sh destroy           delete the server; the next deploy creates a new one
 #   ./run.sh output            print the server's addresses
 #
-# State lives in ~/.boardly/terraform. Back it up: without it, the next apply creates a second server.
-# apply and output also write the Ansible inventory to ~/.boardly/inventory.ini.
+# Jenkins runs `apply` on every deploy to main, with the commit as the release.
+#
+# The .tf files are copied to ~/.boardly/terraform and Terraform runs there, so the state and the
+# downloaded AWS provider are kept between deploys (each deploy unpacks into a new folder).
+# terraform.tfstate is how Terraform knows it already created the server: if it's lost, the next apply
+# creates a second server. Back up ~/.boardly.
+#
+# After apply and output it writes ~/.boardly/inventory.ini, the Ansible inventory for the server.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,19 +41,21 @@ if [ -f "$here/.terraform.lock.hcl" ]; then
 fi
 cd "$work"
 
-# This machine's region, private IP and image, from the EC2 metadata service.
+# This machine's region, private address and image, from the EC2 metadata service.
 token=$(curl -sf -m 3 -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
 metadata() { curl -sf -m 3 -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/meta-data/$1"; }
 
 export TF_IN_AUTOMATION=1
+# Plain output: the Jenkins log doesn't render colors.
 export TF_CLI_ARGS="-no-color"
 export TF_VAR_region="${AWS_REGION:-$(metadata placement/region)}"
 export TF_VAR_ansible_cidr="$(metadata local-ipv4)/32"
-# Same Ubuntu image as this machine. Only used when the server is first created.
+# The new server runs the same Ubuntu image as this one: it is known to exist in this account and
+# region, and it's only used when the server is first created (main.tf ignores later image changes).
 export TF_VAR_ami_id="${BOARDLY_AMI_ID:-$(metadata ami-id)}"
 export TF_VAR_public_key_path="$ssh_key.pub"
 
-# Reuse the release already on the server so plan and destroy don't show a tag change.
+# The release currently recorded on the server, so plan and destroy don't show a tag change.
 current_release() {
   terraform output -raw release 2>/dev/null || echo manual
 }
@@ -59,16 +67,15 @@ write_inventory() {
   (
     umask 077
     cat > "$inventory" <<EOF
-# Written by deploy/terraform/run.sh on every deploy.
+# Written by deploy/terraform/run.sh; it is overwritten on every deploy.
 [boardly_k8s]
 boardly-k8s ansible_host=$private_ip
 
 [boardly_k8s:vars]
 ansible_user=ubuntu
-# Set explicitly so Ansible doesn't warn about discovering it.
-ansible_python_interpreter=/usr/bin/python3
 ansible_ssh_private_key_file=$ssh_key
-# The host key changes whenever the server is replaced, and it's only reachable inside the VPC.
+# The server gets a new host key whenever Terraform replaces it, and only this machine can reach it
+# (inside the VPC), so the host key isn't pinned.
 ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
 app_url=http://$public_ip:30000
 EOF

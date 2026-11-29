@@ -110,8 +110,7 @@ Run them from `backend/` or `frontend/`:
 npm test
 ```
 
-`npm install` in `backend/` also generates the Prisma client, so a fresh checkout can run its tests without a database.
-After changing `prisma/schema.prisma`, run `npm run prisma:generate` (or `npm run prisma:migrate`, which does it too).
+The backend runs `prisma generate` before its tests, so a fresh checkout works without a database.
 
 The Selenium suite is described in [tests/e2e/README.md](tests/e2e/README.md).
 
@@ -122,9 +121,9 @@ Every build, for pull requests and for `main`, runs these stages:
 | Stage / check | What it runs |
 | --- | --- |
 | `Install` | `npm ci` for the backend and the frontend (not a check) |
-| `Jenkins / Lint & typecheck` | ESLint and `tsc` for the backend and the frontend |
+| `Jenkins / Lint & typecheck` | ESLint for both apps, the frontend typecheck and the backend's `npm run build` (which type-checks it) |
 | `Jenkins / Unit tests` | Vitest for the backend and the frontend |
-| `Jenkins / Build images` | Builds the backend, frontend and Selenium Docker images, one at a time. This is the only place the apps are built. |
+| `Jenkins / Build images` | Builds the backend, frontend and Selenium Docker images, one at a time. This is the only place the frontend's production build runs. |
 | `Jenkins / Selenium E2E` | Starts the app from those images and runs the full Selenium suite against it |
 
 Each check's description says how long it took, and the log ends with a summary of every stage.

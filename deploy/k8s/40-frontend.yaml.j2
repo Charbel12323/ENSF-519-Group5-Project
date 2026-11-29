@@ -18,8 +18,6 @@ kind: Deployment
 metadata:
   name: frontend
   namespace: {{ k8s_namespace }}
-  annotations:
-    kubernetes.io/change-cause: {{ ("Deployed " ~ frontend_image) | to_json }}
 spec:
   replicas: {{ frontend_replicas }}
   revisionHistoryLimit: 5

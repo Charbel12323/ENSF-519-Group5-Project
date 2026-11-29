@@ -1,5 +1,10 @@
-# CI overrides for the Selenium suite (the Jenkinsfile adds this file through COMPOSE_FILE).
-# No host ports, so several builds can run side by side. The browser reaches the app at http://frontend:3000.
+# CI overrides for running the Selenium suite inside Docker:
+#   docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile mail up -d --wait
+#   docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile mail --profile e2e run --rm e2e
+#
+# Nothing is published on the host, so several builds can run side by side on one Jenkins machine
+# (give each its own COMPOSE_PROJECT_NAME). The browser runs in the e2e container and reaches the
+# app by service name: http://frontend:3000, which proxies /api to http://backend:4000.
 services:
   db:
     ports: !reset []

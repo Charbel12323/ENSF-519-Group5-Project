@@ -1,5 +1,8 @@
-# The Kubernetes server: one EC2 instance, set up by ../ansible/k8s-node.yml.
-# Every deploy puts it back the way this file describes. Run it through ./run.sh on the Ansible server.
+# The server Boardly runs on: one EC2 instance with k3s (a lightweight Kubernetes), set up by
+# ../ansible/k8s-node.yml. Terraform owns it, so every deploy puts it back the way these files describe:
+# a server that was deleted is recreated, and settings that were changed by hand are reverted.
+#
+# Don't run terraform here directly; use ./run.sh on the Ansible server (it keeps the state in one place).
 
 terraform {
   required_version = ">= 1.6"
@@ -23,6 +26,7 @@ provider "aws" {
   }
 }
 
+# The Ansible server sits in the default VPC and reaches the new server over its private address.
 data "aws_vpc" "default" {
   default = true
 }
@@ -73,24 +77,25 @@ resource "aws_instance" "k8s" {
     volume_size = 20
   }
 
-  # IMDSv2 only.
+  # Only token-based (IMDSv2) access to the metadata service; deploy.yml reads the public IP that way.
   metadata_options {
     http_tokens = "required"
   }
 
   tags = {
     Name = "boardly-k8s"
-    # The commit last deployed.
+    # The commit last deployed to this server. It changes on every deploy, which Terraform applies in place.
     Release = var.release
   }
 
   lifecycle {
-    # A new image would replace the server and wipe its database.
+    # Changing the image would replace the server (and wipe the cluster and its database), so a running
+    # server keeps the image it was created with, even if the Ansible server is rebuilt from a newer one.
     ignore_changes = [ami]
   }
 }
 
-# Fixed public IP, so the app's URL survives restarts.
+# A fixed public address, so the app's URL survives the server being stopped and started.
 resource "aws_eip" "k8s" {
   domain   = "vpc"
   instance = aws_instance.k8s.id

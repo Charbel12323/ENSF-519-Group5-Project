@@ -1,4 +1,5 @@
-# The API, only reachable inside the cluster. Keep it named `backend` on port 4000: the frontend forwards /api there.
+# The API. Only reachable inside the cluster; browsers go through the frontend's /api proxy.
+# The service must stay named `backend` on port 4000, which is where the frontend image forwards /api.
 apiVersion: v1
 kind: Service
 metadata:
@@ -15,9 +16,6 @@ kind: Deployment
 metadata:
   name: backend
   namespace: {{ k8s_namespace }}
-  annotations:
-    # Shown in `kubectl rollout history`.
-    kubernetes.io/change-cause: {{ ("Deployed " ~ backend_image) | to_json }}
 spec:
   replicas: {{ backend_replicas }}
   revisionHistoryLimit: 5
@@ -27,7 +25,7 @@ spec:
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      # Start the new pod before stopping the old one, so deploys have no downtime.
+      # Start the new pod before stopping the old one, so a deploy never takes the API down.
       maxUnavailable: 0
       maxSurge: 1
   template:
@@ -35,21 +33,11 @@ spec:
       labels:
         app: backend
     spec:
-      # Wait for Postgres, or the first deploy's migrations fail and the backend restarts once.
-      initContainers:
-        - name: wait-for-postgres
-          image: postgres:16-alpine
-          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -q; do sleep 2; done"]
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              memory: 64Mi
       containers:
         - name: backend
           image: {{ backend_image }}
           imagePullPolicy: IfNotPresent
+          # The image's default command runs `prisma migrate deploy`, then starts the API.
           env:
             - name: DATABASE_URL
               valueFrom:
@@ -69,11 +57,12 @@ spec:
               value: {{ app_url | to_json }}
             - name: API_URL
               value: {{ app_url | to_json }}
+            # Every request reaches the API from a frontend pod, so this limit is shared by all users.
             - name: AUTH_RATE_LIMIT
               value: {{ auth_rate_limit | string | to_json }}
           ports:
             - containerPort: 4000
-          # Migrations run before the server listens.
+          # Migrations run before the server starts listening, so give startup some room.
           startupProbe:
             httpGet:
               path: /health

@@ -5,14 +5,13 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "postinstall": "prisma generate --no-hints",
-    "build": "tsc",
-    "typecheck": "tsc --noEmit",
+    "build": "prisma generate && tsc",
     "start": "node dist/index.js",
-    "prisma:generate": "prisma generate --no-hints",
+    "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "lint": "eslint src",
+    "pretest": "prisma generate",
     "test": "vitest run"
   },
   "dependencies": {

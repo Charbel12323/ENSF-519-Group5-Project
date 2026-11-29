@@ -145,7 +145,6 @@ pipeline {
             report(name, 'PENDING', 'Queued')
           }
           sh label: 'Reset test results', script: 'rm -rf test-results && mkdir test-results'
-          // Also generates the Prisma client (backend postinstall).
           npmIn('backend', 'ci --no-audit --no-fund')
           npmIn('frontend', 'ci --no-audit --no-fund')
         }
@@ -159,7 +158,8 @@ pipeline {
           script {
             check {
               npmIn('backend', 'run lint')
-              npmIn('backend', 'run typecheck')
+              // prisma generate + tsc, which type-checks the backend
+              npmIn('backend', 'run build')
               npmIn('frontend', 'run lint')
               npmIn('frontend', 'run typecheck')
             }
