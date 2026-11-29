@@ -1,33 +1,26 @@
 ---
-# Deploys Boardly to the Kubernetes server. Jenkins runs this on the Ansible server after pushing the images
-# and setting the server up (../terraform/run.sh, then k8s-node.yml):
+# Renders ../k8s/*.yaml.j2 with the given images and applies them with kubectl.
 #
 #   ansible-playbook -i ~/.boardly/inventory.ini deploy.yml \
 #     -e frontend_image=<user>/boardly-frontend:<tag> \
 #     -e backend_image=<user>/boardly-backend:<tag>
-#
-# It renders ../k8s/*.yaml.j2 with those exact images and runs `kubectl apply`, so the manifests are the
-# single source of truth for what runs in the cluster. The first run creates everything; later runs
-# only change what differs (normally just the two images).
 - name: Deploy Boardly to Kubernetes
   hosts: "{{ target_host | default('boardly_k8s') }}"
   gather_facts: false
-  # The k3s kubeconfig is only readable by root.
+  # The k3s kubeconfig is root-only.
   become: true
 
   vars:
     k8s_namespace: boardly
     kubeconfig: /etc/rancher/k3s/k3s.yaml
     kubectl: ["kubectl", "--kubeconfig={{ kubeconfig }}", "-n", "{{ k8s_namespace }}"]
-    # Must match node_port in ../terraform/variables.tf, which opens it in the firewall.
+    # Must match node_port in ../terraform/variables.tf.
     node_port: 30000
     backend_replicas: 1
     frontend_replicas: 1
-    # Login/signup attempts per 15 minutes. All traffic reaches the backend through the frontend pods,
-    # so this budget is shared by every user rather than counted per person.
+    # Login/signup attempts per 15 minutes, shared by all users (every request comes via the frontend).
     auth_rate_limit: 300
-    # Generated on the first deploy and stored on the Ansible server, so they stay the same afterwards.
-    # Keep this directory; losing it means the backend can no longer log in to the existing database.
+    # Generated on the first deploy. Losing them locks the backend out of the existing database.
     secrets_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.boardly"
     postgres_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/postgres_password', chars=['ascii_letters', 'digits'], length=32) }}"
     jwt_secret: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/jwt_secret', chars=['ascii_letters', 'digits'], length=64) }}"
@@ -115,15 +108,14 @@
               ansible.builtin.uri:
                 url: "http://{{ node_ip.stdout }}:{{ node_port }}{{ item.path }}"
                 method: "{{ item.method }}"
-                # JSON only for requests with a body: with body_format json and no body, uri sends the body
-                # `null`, which the backend's JSON parser rejects, so GET /api/health would fail with a 500.
+                # JSON only with a body; otherwise uri sends `null`, which the backend rejects.
                 body_format: "{{ 'json' if item.body is defined else 'raw' }}"
                 body: "{{ item.body | default(omit) }}"
                 status_code: "{{ item.status }}"
               loop:
                 - { path: "/", method: GET, status: 200 }
                 - { path: "/api/health", method: GET, status: 200 }
-                # A made-up account gets a 401, which needs a working database to answer.
+                # A 401 for a made-up account proves the database works.
                 - { path: "/api/auth/login", method: POST, status: 401, body: { email: "smoke-test@boardly.invalid", password: "not-a-real-password" } }
               loop_control:
                 label: "{{ item.method }} {{ item.path }}"

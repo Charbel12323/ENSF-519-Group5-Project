@@ -1,11 +1,12 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package*.json ./
+# npm ci generates the Prisma client from the schema (postinstall).
+COPY prisma ./prisma
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
-# Install once, build, then drop dev dependencies so the runtime stage can reuse node_modules
-# instead of running a second npm ci. The Prisma CLI is a regular dependency because
-# `migrate deploy` runs at startup, and the generated client in node_modules/.prisma is kept.
+# Drop dev dependencies so the runtime stage can reuse node_modules. The Prisma CLI stays
+# because migrations run at startup.
 RUN npm run build && npm prune --omit=dev
 
 FROM node:22-alpine
@@ -17,4 +18,5 @@ COPY prisma ./prisma
 COPY --from=build /app/dist ./dist
 
 EXPOSE 4000
-CMD ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy && node dist/index.js"]
+# exec so the server receives SIGTERM when the container stops.
+CMD ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy && exec node dist/index.js"]
