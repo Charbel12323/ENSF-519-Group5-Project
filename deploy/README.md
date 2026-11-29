@@ -101,14 +101,36 @@ To use `kubectl` directly, SSH to the server from the Ansible server and run `su
 
 ## Recording a demo
 
-To show the whole pipeline building the server from nothing, delete it first:
+### Before you hit record
 
-```bash
-~/boardly-deploy/$(ls -1t ~/boardly-deploy | head -1)/terraform/run.sh destroy
-```
+1. In GitHub, open Settings > Webhooks and check that the Jenkins hook has a recent delivery with a green tick.
+2. Make sure the last `main` build is green, so nothing surprising happens on camera.
+3. Delete the Kubernetes server, so Terraform visibly builds it from nothing:
 
-Then push a commit to `main`. Terraform reports `4 to add`, Ansible installs k3s, and the app comes up on a new public IP (printed by the Provision server step).
-That build takes about 10 minutes longer. The database starts empty, since it lived on the old server.
+   ```bash
+   ~/boardly-deploy/$(ls -1t ~/boardly-deploy | head -1)/terraform/run.sh destroy
+   ```
+
+4. Open tabs for the GitHub repo, the webhook's recent deliveries, the Jenkins job, Docker Hub and the AWS EC2 console.
+
+The build that recreates the server takes about 10 minutes longer.
+The database starts empty, since it lived on the old server.
+
+### What to show
+
+| Stage | Where to look |
+| --- | --- |
+| Webhook trigger | Merge a PR into `main`, show the new delivery in GitHub, then the Jenkins build starting on its own |
+| Build | `Lint, typecheck & build`: both production builds pass |
+| Selenium tests | `Selenium E2E`: the test result page with every test passing |
+| Docker build and push | `Publish images` log, then the new commit tag on Docker Hub |
+| Terraform | `Provision server`: `Plan: 4 to add`, `Apply complete` and the public IP, then the new `boardly-k8s` instance in AWS |
+| Ansible | `Configure server`: Ansible connects over SSH, installs k3s and the node turns `Ready` |
+| Containers | `Run containers`: `kubectl apply`, the rollout and the smoke test, then the app at `http://<public_ip>:30000` |
+| Orchestration | `Kubernetes orchestration`: scale to 2 pods, a pod deleted and replaced, the rollout history |
+
+To watch the pods change live during the last stage, SSH to the server from the Ansible server and run `sudo kubectl -n boardly get pods -w`.
+Finish on the Jenkins stage view and the commit on GitHub with every check green.
 
 ## Rollbacks
 
