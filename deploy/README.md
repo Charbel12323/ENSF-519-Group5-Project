@@ -139,11 +139,3 @@ The next successful deploy brings the cluster back in line with the manifests.
 
 Database migrations are never rolled back.
 Keep migrations backward compatible with the version that's running: add columns and tables first, and only remove them in a later release.
-
-## Capacity
-
-The server is a `t3.small` with 2 GB of memory and a 2 GB swap file.
-k3s uses about 600 MB, which leaves room for one pod each of Postgres, the backend and the frontend, plus the extra pod a rolling update or the orchestration step starts briefly.
-Don't raise `backend_replicas` or `frontend_replicas` above 1 without moving to a bigger instance (`instance_type` in `terraform/variables.tf`); check with `sudo kubectl top node` first.
-
-Everything runs on one machine, so a pod crash is handled by Kubernetes, but losing the instance means waiting for the next deploy to recreate it (with an empty database).
