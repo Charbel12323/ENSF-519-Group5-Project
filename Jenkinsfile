@@ -381,9 +381,6 @@ pipeline {
         } catch (Exception e) {
           echo "Could not print the summary: ${e.message}"
         }
-        // Every branch and PR keeps its own workspace, about 1 GB with node_modules, and they filled
-        // the disk. npm ci starts from scratch anyway, so nothing is lost.
-        deleteDir()
       }
     }
   }
