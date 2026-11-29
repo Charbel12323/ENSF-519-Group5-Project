@@ -195,8 +195,8 @@ pipeline {
           // One Compose project per build, so builds never share containers or images.
           env.COMPOSE_PROJECT_NAME = "boardly-${env.BUILD_TAG}".toLowerCase().replaceAll(/[^a-z0-9_-]/, '-')
           check {
-            // Docker's build cache grows with every change and once filled the disk.
-            sh label: 'Make room for the build', script: 'docker builder prune -f --min-free-space 5gb'
+            // Docker's build cache grows with every change and once filled the disk, so cap it.
+            sh label: 'Make room for the build', script: 'docker builder prune -f --keep-storage 3gb'
             // One at a time to stay within the CI machine's 2 GB of RAM.
             for (String service in ['backend', 'frontend', 'e2e']) {
               sh label: "Build the ${service} image", script: "docker compose build ${service}"
