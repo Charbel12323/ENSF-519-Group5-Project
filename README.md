@@ -115,23 +115,26 @@ The backend runs `prisma generate` before its tests, so a fresh checkout works w
 The Selenium suite is described in [tests/e2e/README.md](tests/e2e/README.md).
 
 Jenkins runs the `Jenkinsfile` in the repo root as a Multibranch Pipeline.
-Every build, for pull requests and for `main`, shows up on GitHub as three checks:
+Each stage after `Install` is also a GitHub check with the same name, so the Jenkins stage view, the checks on GitHub and the build log line up.
+Every build, for pull requests and for `main`, runs these stages:
 
-| Check | What it runs |
+| Stage / check | What it runs |
 | --- | --- |
+| `Install` | `npm ci` for the backend and the frontend (not a check) |
+| `Jenkins / Lint & typecheck` | ESLint for both apps, the frontend typecheck and the backend's `npm run build` (which type-checks it) |
 | `Jenkins / Unit tests` | Vitest for the backend and the frontend |
-| `Jenkins / Lint, typecheck & build` | ESLint, the frontend typecheck and `npm run build` for both (the backend build type-checks it) |
-| `Jenkins / Selenium E2E` | Builds the Docker images one at a time, starts the app and runs the full Selenium suite |
+| `Jenkins / Build images` | Builds the backend, frontend and Selenium Docker images, one at a time. This is the only place the frontend's production build runs. |
+| `Jenkins / Selenium E2E` | Starts the app from those images and runs the full Selenium suite against it |
 
-Each check's description says how long it took.
-Selenium is skipped when unit tests or the build fail.
+Each check's description says how long it took, and the log ends with a summary of every stage.
+The images are not built when lint or the unit tests fail.
 
-A merge to `main` runs the same three checks first.
+A merge to `main` runs the same stages first.
 Only if all of them pass does it deploy, reporting five more checks:
 
 | Check | What it does |
 | --- | --- |
-| `Jenkins / Publish images` | Pushes the backend and frontend images to Docker Hub |
+| `Jenkins / Publish images` | Pushes the exact images Selenium tested to Docker Hub |
 | `Jenkins / Provision server` | Terraform creates the Kubernetes server on AWS, or puts it back the way `deploy/terraform` describes |
 | `Jenkins / Configure server` | Ansible connects to it and installs Kubernetes (k3s) |
 | `Jenkins / Run containers` | Ansible deploys the new images to Kubernetes and smoke-tests the app |

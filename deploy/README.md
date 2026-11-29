@@ -1,8 +1,8 @@
 # Deploying Boardly
 
-Every merge to `main` is built and tested (unit tests, lint/typecheck/build and the Selenium suite), then deployed automatically if everything passes:
+Every merge to `main` is checked (lint and typecheck, unit tests), built into Docker images and tested with the Selenium suite, then deployed automatically if everything passes:
 
-1. **Publish images**: Jenkins builds `boardly-backend` and `boardly-frontend` and pushes them to Docker Hub, tagged with the commit (for example `abc1234`) and `latest`.
+1. **Publish images**: Jenkins pushes the `boardly-backend` and `boardly-frontend` images that Selenium just tested to Docker Hub, tagged with the commit (for example `abc1234`) and `latest`.
 2. **Provision server**: Jenkins copies this `deploy/` folder to the Ansible server over SSH and runs `terraform/run.sh apply`.
    Terraform makes sure the Kubernetes server exists and matches `terraform/*.tf`: on the first run it creates it, after that it only records the new commit on it, and it reverts anything changed by hand.
 3. **Configure server**: Ansible connects to that server and installs Kubernetes ([k3s](https://k3s.io)) with `ansible/k8s-node.yml`.
@@ -121,16 +121,17 @@ The database starts empty, since it lived on the old server.
 | Stage | Where to look |
 | --- | --- |
 | Webhook trigger | Merge a PR into `main`, show the new delivery in GitHub, then the Jenkins build starting on its own |
-| Build | `Lint, typecheck & build`: both production builds pass |
-| Selenium tests | `Selenium E2E`: the test result page with every test passing |
-| Docker build and push | `Publish images` log, then the new commit tag on Docker Hub |
+| Checks | `Lint & typecheck` and `Unit tests`, then the unit test results page |
+| Docker build | `Build images`: the backend and frontend images built from their Dockerfiles |
+| Selenium tests | `Selenium E2E`: the app starting from those images and every test passing |
+| Docker push | `Publish images`: the tested images tagged and pushed, then the new commit tag on Docker Hub |
 | Terraform | `Provision server`: `Plan: 4 to add`, `Apply complete` and the public IP, then the new `boardly-k8s` instance in AWS |
 | Ansible | `Configure server`: Ansible connects over SSH, installs k3s and the node turns `Ready` |
 | Containers | `Run containers`: `kubectl apply`, the rollout and the smoke test, then the app at `http://<public_ip>:30000` |
 | Orchestration | `Kubernetes orchestration`: scale to 2 pods, a pod deleted and replaced, the rollout history |
 
 To watch the pods change live during the last stage, SSH to the server from the Ansible server and run `sudo kubectl -n boardly get pods -w`.
-Finish on the Jenkins stage view and the commit on GitHub with every check green.
+Finish on the summary at the end of the build log, the Jenkins stage view and the commit on GitHub with every check green.
 
 ## Rollbacks
 
