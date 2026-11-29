@@ -1,5 +1,8 @@
 FROM node:22-alpine AS build
 WORKDIR /app
+# Keep npm and Prisma notices out of the build log.
+ENV npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
+    PRISMA_HIDE_UPDATE_MESSAGE=1
 COPY package*.json ./
 # npm ci generates the Prisma client from the schema (postinstall).
 COPY prisma ./prisma

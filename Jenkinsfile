@@ -135,8 +135,6 @@ pipeline {
   environment {
     COMPOSE_FILE = 'docker-compose.yml:docker-compose.ci.yml'
     COMPOSE_PROFILES = 'mail,e2e'
-    // Without this Compose tries Bake, which needs buildx, and warns on every build.
-    COMPOSE_BAKE = 'false'
   }
 
   stages {
@@ -197,6 +195,8 @@ pipeline {
           // One Compose project per build, so builds never share containers or images.
           env.COMPOSE_PROJECT_NAME = "boardly-${env.BUILD_TAG}".toLowerCase().replaceAll(/[^a-z0-9_-]/, '-')
           check {
+            // Docker's build cache grows with every change and once filled the disk.
+            sh label: 'Make room for the build', script: 'docker builder prune -f --min-free-space 5gb'
             // One at a time to stay within the CI machine's 2 GB of RAM.
             for (String service in ['backend', 'frontend', 'e2e']) {
               sh label: "Build the ${service} image", script: "docker compose build ${service}"
