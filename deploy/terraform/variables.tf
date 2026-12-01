@@ -1,4 +1,4 @@
-# run.sh fills in region, ansible_cidr, ami_id and public_key_path from the Ansible server it runs on.
+# run.sh fills these in from the Ansible server.
 
 variable "region" {
   description = "AWS region for the server; the same one as the Ansible server."

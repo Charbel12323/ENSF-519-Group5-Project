@@ -6,14 +6,9 @@
 #   ./run.sh destroy           delete the server; the next deploy creates a new one
 #   ./run.sh output            print the server's addresses
 #
-# Jenkins runs `apply` on every deploy to main, with the commit as the release.
-#
-# The .tf files are copied to ~/.boardly/terraform and Terraform runs there, so the state and the
-# downloaded AWS provider are kept between deploys (each deploy unpacks into a new folder).
-# terraform.tfstate is how Terraform knows it already created the server: if it's lost, the next apply
-# creates a second server. Back up ~/.boardly.
-#
-# After apply and output it writes ~/.boardly/inventory.ini, the Ansible inventory for the server.
+# Terraform runs in ~/.boardly/terraform so its state is kept between deploys.
+# Back up ~/.boardly: without terraform.tfstate, the next apply creates a second server.
+# apply and output also write ~/.boardly/inventory.ini for Ansible.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -41,21 +36,20 @@ if [ -f "$here/.terraform.lock.hcl" ]; then
 fi
 cd "$work"
 
-# This machine's region, private address and image, from the EC2 metadata service.
+# This server's region, IP and image, from EC2 metadata.
 token=$(curl -sf -m 3 -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
 metadata() { curl -sf -m 3 -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/meta-data/$1"; }
 
 export TF_IN_AUTOMATION=1
-# Plain output: the Jenkins log doesn't render colors.
+# No colors in the Jenkins log.
 export TF_CLI_ARGS="-no-color"
 export TF_VAR_region="${AWS_REGION:-$(metadata placement/region)}"
 export TF_VAR_ansible_cidr="$(metadata local-ipv4)/32"
-# The new server runs the same Ubuntu image as this one: it is known to exist in this account and
-# region, and it's only used when the server is first created (main.tf ignores later image changes).
+# The new server uses this server's Ubuntu image.
 export TF_VAR_ami_id="${BOARDLY_AMI_ID:-$(metadata ami-id)}"
 export TF_VAR_public_key_path="$ssh_key.pub"
 
-# The release currently recorded on the server, so plan and destroy don't show a tag change.
+# The current release, so plan and destroy don't show a tag change.
 current_release() {
   terraform output -raw release 2>/dev/null || echo manual
 }
@@ -67,15 +61,14 @@ write_inventory() {
   (
     umask 077
     cat > "$inventory" <<EOF
-# Written by deploy/terraform/run.sh; it is overwritten on every deploy.
+# Written by run.sh on every deploy.
 [boardly_k8s]
 boardly-k8s ansible_host=$private_ip
 
 [boardly_k8s:vars]
 ansible_user=ubuntu
 ansible_ssh_private_key_file=$ssh_key
-# The server gets a new host key whenever Terraform replaces it, and only this machine can reach it
-# (inside the VPC), so the host key isn't pinned.
+# Not pinned: the host key changes whenever the server is replaced.
 ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
 app_url=http://$public_ip:30000
 EOF

@@ -1,14 +1,11 @@
-// Boardly CI/CD (Multibranch Pipeline).
-//
-// Every build:  Install -> Lint & typecheck -> Unit tests -> Build images -> Selenium E2E
-// main only:    Publish images -> Provision server -> Configure server -> Run containers -> Kubernetes orchestration
-//
-// Each stage after Install is reported to GitHub as "Jenkins / <stage>". The deploy stages only run
-// if everything before them passed. See README.md and deploy/README.md for the Jenkins setup.
+// Boardly CI/CD.
+// Every build: Install, Lint & typecheck, Unit tests, Build images, Selenium E2E.
+// main only: Publish images, Provision server, Configure server, Run containers, Kubernetes orchestration.
+// Each stage shows up on GitHub as "Jenkins / <stage>".
 
 import groovy.transform.Field
 
-// Stage name -> what it does (printed when the stage starts).
+// What each stage does, printed when it starts.
 @Field final Map CHECKS = [
   'Lint & typecheck'        : 'run ESLint and tsc on the backend and the frontend',
   'Unit tests'              : 'run Vitest on the backend and the frontend',
@@ -29,13 +26,13 @@ import groovy.transform.Field
 @Field final String SSH_TO_ANSIBLE =
   'ssh -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$SSH_USER@$ANSIBLE_HOST"'
 
-// A new push to a PR cancels its running build; main builds queue so a deploy is never cut off.
+// A new PR push cancels the old build. main builds queue so a deploy is never cut off.
 properties([
   disableConcurrentBuilds(abortPrevious: env.BRANCH_NAME != 'main'),
   buildDiscarder(logRotator(numToKeepStr: '30')),
 ])
 
-// Last status posted per check, used by the summary and the final cleanup.
+// Last status of each check, for the summary.
 @Field Map results = [:]
 
 List checksForThisBuild() {
@@ -64,7 +61,7 @@ String elapsedSince(long startMs) {
   return s >= 60 ? "${s.intdiv(60)}m ${s % 60}s" : "${s}s"
 }
 
-// Runs body as the GitHub check for the current stage.
+// Runs body and reports it as this stage's GitHub check.
 void check(Closure body) {
   String name = env.STAGE_NAME
   echo "${name}: ${CHECKS[name]}"
@@ -79,8 +76,7 @@ void check(Closure body) {
   report(name, 'SUCCESS', "Passed in ${elapsedSince(start)}")
 }
 
-// Runs `npm <args>` for one app in a throwaway Node container. The #! line stops Jenkins from
-// echoing the docker command, so the log only shows the npm command and its output.
+// Runs npm in a throwaway Node container. The #! line keeps the docker command out of the log.
 void npmIn(String app, String args) {
   sh label: "${app}: npm ${args}", script: """#!/bin/sh -e
 echo "\$ cd ${app} && npm ${args}"
@@ -97,7 +93,7 @@ void withAnsibleSsh(Closure body) {
   }
 }
 
-// Runs script on the Ansible server, in this release's copy of deploy/. Bash echoes each command.
+// Runs a script on the Ansible server, in this release's copy of deploy/.
 void onAnsible(String label, String script) {
   writeFile file: '.on-ansible.sh', text: "set -euxo pipefail\n${script}\n"
   withAnsibleSsh {
@@ -127,7 +123,7 @@ pipeline {
   agent any
 
   options {
-    // Creating a new server adds about 10 minutes.
+    // A new server adds about 10 minutes.
     timeout(time: 60, unit: 'MINUTES')
     timestamps()
   }
@@ -153,12 +149,12 @@ pipeline {
 
     stage('Lint & typecheck') {
       steps {
-        // Keep going on failure so the unit tests still report their own result.
+        // Keep going so the unit tests still run.
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
           script {
             check {
               npmIn('backend', 'run lint')
-              // prisma generate + tsc, which type-checks the backend
+              // Type-checks the backend
               npmIn('backend', 'run build')
               npmIn('frontend', 'run lint')
               npmIn('frontend', 'run typecheck')
@@ -192,10 +188,10 @@ pipeline {
       }
       steps {
         script {
-          // One Compose project per build, so builds never share containers or images.
+          // Separate Compose project per build.
           env.COMPOSE_PROJECT_NAME = "boardly-${env.BUILD_TAG}".toLowerCase().replaceAll(/[^a-z0-9_-]/, '-')
           check {
-            // One at a time to stay within the CI machine's 2 GB of RAM.
+            // One at a time to fit in 2 GB of RAM.
             for (String service in ['backend', 'frontend', 'e2e']) {
               sh label: "Build the ${service} image", script: "docker compose build ${service}"
             }
@@ -213,7 +209,7 @@ pipeline {
           check {
             try {
               sh label: 'Start the app', script: 'docker compose up -d --wait db mailpit backend frontend'
-              // Run as the Jenkins user so the JUnit report isn't owned by root.
+              // Run as the Jenkins user, not root.
               sh label: 'Run the Selenium suite',
                  script: 'E2E_UID=$(id -u) E2E_GID=$(id -g) docker compose run --rm e2e'
             } catch (e) {
@@ -226,7 +222,7 @@ pipeline {
       post {
         always {
           junit allowEmptyResults: true, testResults: 'test-results/e2e.xml'
-          // Free the memory before deploying. The images are kept for Publish images.
+          // Free memory. The images stay for Publish images.
           sh label: 'Stop the app', script: 'docker compose down -v --remove-orphans || true'
         }
       }
@@ -245,14 +241,14 @@ pipeline {
                                               usernameVariable: 'DOCKERHUB_USER',
                                               passwordVariable: 'DOCKERHUB_TOKEN')]) {
               env.IMAGE_REPO = env.DOCKERHUB_USER
-              // Push the exact images Selenium tested, tagged with the commit and as latest.
+              // Push the images Selenium tested, tagged with the commit and latest.
               sh label: 'Tag the tested images', script: '''
                 for app in backend frontend; do
                   docker tag "$COMPOSE_PROJECT_NAME-$app" "$IMAGE_REPO/boardly-$app:$IMAGE_TAG"
                   docker tag "$COMPOSE_PROJECT_NAME-$app" "$IMAGE_REPO/boardly-$app:latest"
                 done
               '''
-              // Only print docker login's output (an unencrypted-storage warning) if it fails.
+              // Hide docker login's warning unless it fails.
               sh label: 'Log in to Docker Hub', script: '''#!/bin/sh -e
                 if ! out=$(echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin 2>&1); then
                   echo "$out"
@@ -301,7 +297,7 @@ pipeline {
                 : "\${ANSIBLE_HOST:?Set ANSIBLE_HOST in Manage Jenkins > System > Global properties}"
                 dir="boardly-deploy/\$IMAGE_TAG"
                 echo "Copying deploy/ to \$SSH_USER@\$ANSIBLE_HOST:~/\$dir"
-                # touch so the cleanup below, which sorts by time, sees this as the newest.
+                # touch marks it as the newest for the cleanup below.
                 tar -czf - -C deploy . | ${SSH_TO_ANSIBLE} "rm -rf ~/\$dir && mkdir -p ~/\$dir && tar -xzf - -C ~/\$dir && touch ~/\$dir"
                 # Keep the last 5 releases.
                 ${SSH_TO_ANSIBLE} 'cd ~/boardly-deploy && ls -1t | tail -n +6 | xargs -r rm -rf'
@@ -366,7 +362,7 @@ pipeline {
   post {
     always {
       script {
-        // Close checks that never ran so GitHub doesn't show them as pending forever.
+        // Close checks that never ran so they don't stay pending on GitHub.
         String why = currentBuild.currentResult == 'ABORTED' ? 'the build was aborted' : 'an earlier step failed'
         for (String name in checksForThisBuild()) {
           if (results[name]?.status == 'PENDING') {

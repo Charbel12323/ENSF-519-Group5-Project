@@ -1,4 +1,4 @@
-# Runs the Selenium suite in headless Chromium so CI needs nothing but Docker.
+# Selenium tests in headless Chromium.
 FROM python:3.12-slim
 
 RUN apt-get update \
