@@ -9,6 +9,8 @@
 #   3. Rolling updates: the rollout history lists every version deployed, any of which can be rolled back to.
 # Then the backend goes back to 1 pod. The second pod keeps serving while the first is deleted, so users
 # never notice. The t3.small has room for one extra backend pod, not more.
+#
+# The backend pods are printed before and after each step, so the log shows every change.
 - name: Demonstrate Kubernetes orchestration
   hosts: "{{ target_host | default('boardly_k8s') }}"
   gather_facts: false
@@ -17,20 +19,21 @@
   vars:
     k8s_namespace: boardly
     kubectl: ["kubectl", "--kubeconfig=/etc/rancher/k3s/k3s.yaml", "-n", "{{ k8s_namespace }}"]
+    get_backend_pods: "{{ kubectl + ['get', 'pods', '-l', 'app=backend'] }}"
     # What deploy.yml runs normally; the backend comes back to this at the end.
     backend_replicas: 1
     demo_replicas: 2
 
   tasks:
-    - name: Get the pods before
+    - name: Get the backend pods before scaling
       ansible.builtin.command:
-        argv: "{{ kubectl + ['get', 'deployments,pods', '-o', 'wide'] }}"
-      register: before
+        argv: "{{ get_backend_pods }}"
+      register: before_scaling
       changed_when: false
 
-    - name: Show the pods before
+    - name: Show the backend pods before scaling
       ansible.builtin.debug:
-        var: before.stdout_lines
+        msg: "{{ ['Backend pods before scaling:'] + before_scaling.stdout_lines }}"
 
     - name: Run the demo, then put the backend back to normal
       block:
@@ -43,11 +46,21 @@
             argv: "{{ kubectl + ['rollout', 'status', 'deployment/backend', '--timeout=180s'] }}"
           changed_when: false
 
+        - name: Get the backend pods after scaling
+          ansible.builtin.command:
+            argv: "{{ get_backend_pods }}"
+          register: after_scaling
+          changed_when: false
+
         - name: Pick a backend pod to delete
           ansible.builtin.command:
             argv: "{{ kubectl + ['get', 'pods', '-l', 'app=backend', '-o', 'jsonpath={.items[0].metadata.name}'] }}"
           register: victim
           changed_when: false
+
+        - name: Show the backend pods after scaling
+          ansible.builtin.debug:
+            msg: "{{ ['Backend pods after scaling to ' ~ demo_replicas ~ ' (' ~ victim.stdout ~ ' gets deleted next):'] + after_scaling.stdout_lines }}"
 
         - name: "Self-healing: delete {{ victim.stdout }}"
           ansible.builtin.command:
@@ -65,13 +78,18 @@
 
         - name: Get the backend pods after the replacement
           ansible.builtin.command:
-            argv: "{{ kubectl + ['get', 'pods', '-l', 'app=backend', '-o', 'wide'] }}"
-          register: healed
+            argv: "{{ get_backend_pods }}"
+          register: after_delete
           changed_when: false
 
         - name: Show that the deleted pod was replaced
           ansible.builtin.debug:
-            msg: "{{ ['Deleted ' ~ victim.stdout ~ '; Kubernetes replaced it:'] + healed.stdout_lines }}"
+            msg: "{{ ['Deleted ' ~ victim.stdout ~ '; Kubernetes replaced it with ' ~ (new_pods | join(', ')) ~ ':'] + after_delete.stdout_lines }}"
+          vars:
+            # Pod names are the first column; the first line is the header.
+            pods_before: "{{ after_scaling.stdout_lines[1:] | map('regex_replace', ' .*$', '') | list }}"
+            pods_after: "{{ after_delete.stdout_lines[1:] | map('regex_replace', ' .*$', '') | list }}"
+            new_pods: "{{ pods_after | difference(pods_before) }}"
 
         - name: "Rolling updates: get the release history"
           ansible.builtin.command:
@@ -94,12 +112,25 @@
             argv: "{{ kubectl + ['rollout', 'status', 'deployment/backend', '--timeout=180s'] }}"
           changed_when: false
 
-    - name: Get the pods after
-      ansible.builtin.command:
-        argv: "{{ kubectl + ['get', 'deployments,pods', '-o', 'wide'] }}"
-      register: after
-      changed_when: false
+        # The rollout is done as soon as one pod is ready, while the extra one may still be shutting down.
+        - name: Find the backend pod that is shutting down
+          ansible.builtin.command:
+            argv: "{{ kubectl + ['get', 'pods', '-l', 'app=backend', '-o', 'jsonpath={.items[?(@.metadata.deletionTimestamp)].metadata.name}'] }}"
+          register: stopping
+          changed_when: false
 
-    - name: Show the pods after
-      ansible.builtin.debug:
-        var: after.stdout_lines
+        - name: Wait for it to stop
+          when: stopping.stdout | length > 0
+          ansible.builtin.command:
+            argv: "{{ kubectl + ['wait', '--for=delete', '--timeout=120s'] + (stopping.stdout.split() | map('regex_replace', '^', 'pod/') | list) }}"
+          changed_when: false
+
+        - name: Get the backend pods after scaling back
+          ansible.builtin.command:
+            argv: "{{ get_backend_pods }}"
+          register: after_scaling_back
+          changed_when: false
+
+        - name: Show the backend pods after scaling back
+          ansible.builtin.debug:
+            msg: "{{ ['Backend pods after scaling back to ' ~ backend_replicas ~ ':'] + after_scaling_back.stdout_lines }}"
