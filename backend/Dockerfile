@@ -15,5 +15,5 @@ COPY prisma ./prisma
 COPY --from=build /app/dist ./dist
 
 EXPOSE 4000
-# Run migrations, then start the API.
-CMD ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy && node dist/index.js"]
+# Run migrations, then start the API. exec makes node PID 1 so it gets SIGTERM.
+CMD ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy && exec node dist/index.js"]
