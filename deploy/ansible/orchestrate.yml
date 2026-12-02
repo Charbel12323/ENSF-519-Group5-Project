@@ -20,11 +20,26 @@
     k8s_namespace: boardly
     kubectl: ["kubectl", "--kubeconfig=/etc/rancher/k3s/k3s.yaml", "-n", "{{ k8s_namespace }}"]
     get_backend_pods: "{{ kubectl + ['get', 'pods', '-l', 'app=backend'] }}"
+    get_stopping_pods: "{{ kubectl + ['get', 'pods', '-l', 'app=backend', '-o', 'jsonpath={.items[?(@.metadata.deletionTimestamp)].metadata.name}'] }}"
     # What deploy.yml runs normally; the backend comes back to this at the end.
     backend_replicas: 1
     demo_replicas: 2
 
   tasks:
+    # Right after a deploy, the old version's pod may still be shutting down. Without this wait it
+    # shows up in the lists and can be picked for the delete, which then starts no replacement.
+    - name: Find a backend pod left over from the deploy
+      ansible.builtin.command:
+        argv: "{{ get_stopping_pods }}"
+      register: leftover
+      changed_when: false
+
+    - name: Wait for it to stop
+      when: leftover.stdout | length > 0
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['wait', '--for=delete', '--timeout=120s'] + (leftover.stdout.split() | map('regex_replace', '^', 'pod/') | list) }}"
+      changed_when: false
+
     - name: Get the backend pods before scaling
       ansible.builtin.command:
         argv: "{{ get_backend_pods }}"
@@ -115,7 +130,7 @@
         # The rollout is done as soon as one pod is ready, while the extra one may still be shutting down.
         - name: Find the backend pod that is shutting down
           ansible.builtin.command:
-            argv: "{{ kubectl + ['get', 'pods', '-l', 'app=backend', '-o', 'jsonpath={.items[?(@.metadata.deletionTimestamp)].metadata.name}'] }}"
+            argv: "{{ get_stopping_pods }}"
           register: stopping
           changed_when: false
 
