@@ -13,7 +13,7 @@ https://github.com/user-attachments/assets/7d6f760e-ece0-4eec-98a6-6245045bd8de
 
 
 
-Boardly
+Boardly 2.0
 
 A simple Jira-style Kanban board built for a university group project.
 Users can sign up, create a group, invite teammates, and manage tasks on a per-group Kanban board with a live stats dashboard.
